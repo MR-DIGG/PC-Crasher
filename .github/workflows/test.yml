@@ -1,0 +1,23 @@
+name: test
+on: [push, pull_request]
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Planner
+        shell: bash
+        run: g++ -std=c++17 -Wall -Wextra -static tests/planner_test.cpp -o planner_test.exe && ./planner_test.exe
+      - name: Run the committed program
+        shell: bash
+        run: CHROME=1 sh tests/run_test.sh
+      - name: Source still builds
+        shell: bash
+        run: cp -r dist kept && CXX=g++ sh build.sh && cp kept/PCCrasher.exe dist/
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results
+          path: |
+            dist/PCCrasher.exe
+            dist/results/*.txt
