@@ -1,6 +1,17 @@
 name: test
 on: [push, pull_request]
 jobs:
+  # Shows that dist/PCCrasher.exe is exactly what the source in src/ builds.
+  same-as-source:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq g++-mingw-w64-x86-64
+      - run: |
+          cp dist/PCCrasher.exe committed.exe
+          sh build.sh
+          sha256sum committed.exe dist/PCCrasher.exe
+          cmp committed.exe dist/PCCrasher.exe
   windows:
     runs-on: windows-latest
     steps:
@@ -10,14 +21,4 @@ jobs:
         run: g++ -std=c++17 -Wall -Wextra -static tests/planner_test.cpp -o planner_test.exe && ./planner_test.exe
       - name: Run the committed program
         shell: bash
-        run: CHROME=1 sh tests/run_test.sh
-      - name: Source still builds
-        shell: bash
-        run: cp -r dist kept && CXX=g++ sh build.sh && cp kept/PCCrasher.exe dist/
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: results
-          path: |
-            dist/PCCrasher.exe
-            dist/results/*.txt
+        run: sh tests/run_test.sh

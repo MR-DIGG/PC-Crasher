@@ -4,17 +4,25 @@ Finds out which piece of Google Chrome's startup takes a PC down. It imitates th
 
 ## How to use it
 
-1. Put `dist/PCCrasher.exe` in its own folder, such as `Documents\PCCrasher`.
-2. Save your work and shut the PC down.
-3. Start the PC the way you normally do when it crashes. Open `PCCrasher.exe` first, before anything else.
-4. If the PC crashes, start it and open the program again. If it survives, shut down, start the PC, and open it again.
-5. Keep going until it prints an answer. A copy is saved in `results\report.txt`.
+Nothing runs until you pick a test, read what it will do, and type `GO`.
 
-Each opening runs one test. Open it within 2 minutes of signing in, because the crash only happens right after start-up and a later pass would prove nothing.
+1. Put `dist/PCCrasher.exe` in its own folder, such as `Documents\PCCrasher`, and open it.
+2. Type the numbers of the parts you want, such as `7 12`. It explains each one in plain words.
+3. Type `SAVE` to keep that choice ready.
+4. Save your work, shut the PC down, and start it the way you normally do when it crashes.
+5. Open the program first and type `GO`.
+6. Open it again afterwards to see the result. If the PC crashed, it shows the last step it reached.
 
-If one part is to blame, the imitation takes at most 9 start-ups. If the imitation never crashes the PC, it goes on to real Chrome, which takes up to 13 in total.
+The crash only happens right after start-up. A pass only counts if it was the first test and began within 2 minutes of signing in. A crash always counts.
 
-Windows may warn that the program is unrecognized, because it isn't signed. The full source is in `src`.
+Windows may warn that the program is unrecognized, because it isn't signed.
+
+The other choices in the menu:
+
+- `ALL` runs every part together.
+- `C` opens the real Chrome with one thing taken away, using Chrome's own launch switches. It shows the exact command first, so you can run it yourself instead.
+- `S` suggests the next test from your results. You still have to type `GO`.
+- `R` shows the results so far.
 
 ## What it tests
 
@@ -35,17 +43,23 @@ Windows may warn that the program is unrecognized, because it isn't signed. The 
 | `video` | Opens the video decoders and scales video frames |
 | `overlay` | Asks each screen about hardware overlays and HDR |
 
-First it runs all of them. If that crashes the PC, it halves the list until removing any one remaining part stops the crash, then repeats that last test to confirm it.
+If you follow the suggestions, it starts with all of them. If that crashes the PC, it halves the list until removing any one remaining part stops the crash, then repeats that last test to confirm it. One guilty part usually takes about 9 start-ups.
 
-If all of them survive twice, it opens real Chrome with an empty profile, then with your own. Once one of those crashes, it switches off one Chrome feature at a time, such as the graphics card or the video decoder, and reports which ones stopped the crash.
+If all of them survive twice, it suggests real Chrome with an empty profile, then with your own. Once one of those crashes, it suggests switching off one Chrome feature at a time. That route takes up to 13 start-ups in total.
+
+## Checking it yourself
+
+- The source is in `src`: `main.cpp` is the menu and log, `parts.cpp` is what each part does, and `planner.h` is the suggestions.
+- On every change, GitHub rebuilds the program from that source and checks that the result is identical to `dist/PCCrasher.exe`. See the `same-as-source` job under Actions.
+- It needs no administrator rights, installs nothing, and does not start with Windows. To remove it, delete its folder.
 
 ## Good to know
 
 - Every step is forced onto the drive before the next one starts, so the last line survives a sudden power-off.
 - A sudden crash can damage files that are open at the time. Close everything else first.
 - The imitation is not Chrome's own code. It opens video decoders but does not decode a real video.
-- Nothing is uploaded. `results` is ignored by Git because it describes your hardware.
+- Results are never uploaded. `results` is ignored by Git because it describes your hardware.
 
 ## Building
 
-`sh build.sh` with MinGW-w64. `tests/planner_test.cpp` checks the narrowing logic, and `tests/run_test.sh` runs the program and fakes a power cut.
+`sh build.sh` with MinGW-w64. `tests/planner_test.cpp` checks the narrowing logic, and `tests/run_test.sh` drives the menu and fakes a power cut.
