@@ -1,4 +1,4 @@
-// Each function imitates one thing Chrome does in its first seconds. Only
+// Each function imitates one thing Chrome does with the graphics card at startup. Only
 // ordinary documented Windows calls are used: the same kind any program makes.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -9,15 +9,9 @@
 #include <d3dcompiler.h>
 #include <dcomp.h>
 #include <dxgi1_6.h>
-#include <immintrin.h>
-#include <mmdeviceapi.h>
-#include <setupapi.h>
-#include <winhttp.h>
 #include <wrl/client.h>
-#include <atomic>
 #include <cmath>
 #include <map>
-#include <thread>
 #include <vector>
 using Microsoft::WRL::ComPtr;
 
@@ -30,54 +24,6 @@ template <class T> static T Proc(const wchar_t* dll, const char* fn) {
     return m ? reinterpret_cast<T>(reinterpret_cast<void*>(GetProcAddress(m, fn))) : nullptr;
 }
 
-// ---- processor, memory, storage, network, devices ----
-
-__attribute__((target("avx2,fma"))) static float BurnAvx(ULONGLONG until) {
-    __m256 a[8]; for (int i = 0; i < 8; i++) a[i] = _mm256_set1_ps(1.0f + i);
-    const __m256 m = _mm256_set1_ps(0.999f), c = _mm256_set1_ps(0.001f);
-    while (GetTickCount64() < until)
-        for (int n = 0; n < 100000; n++) for (auto& x : a) x = _mm256_fmadd_ps(x, m, c);
-    float out[8], s = 0; for (auto& x : a) { _mm256_storeu_ps(out, x); s += out[0]; } return s;
-}
-static float Burn(int ms) {
-    ULONGLONG until = GetTickCount64() + ms;
-    if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma")) return BurnAvx(until);
-    volatile float x = 1; while (GetTickCount64() < until) for (int n = 0; n < 100000; n++) x = x * 0.999f + 0.001f;
-    return x;
-}
-
-int ChildMain() {
-    // A new Chrome process loads libraries, touches fresh memory, then runs script.
-    for (auto d : {L"user32.dll", L"dxgi.dll", L"d3d11.dll", L"dwrite.dll", L"winhttp.dll"}) LoadLibraryW(d);
-    const size_t size = 64 << 20;
-    auto p = (volatile char*)VirtualAlloc(nullptr, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    if (p) for (size_t i = 0; i < size; i += 4096) p[i] = 1;
-    Burn(700);
-    return 0;
-}
-
-static void Processes(const Log& log) {
-    wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
-    std::vector<HANDLE> kids;
-    for (int i = 0; i < 12; i++) {
-        std::wstring cmd = L"\"" + std::wstring(self) + L"\" --child";
-        STARTUPINFOW si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{};
-        if (CreateProcessW(self, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-            CloseHandle(pi.hThread); kids.push_back(pi.hProcess);
-        }
-    }
-    log("started " + std::to_string(kids.size()) + " processes at once");
-    for (HANDLE h : kids) { WaitForSingleObject(h, 20000); CloseHandle(h); }
-}
-
-static void Cpu(const Log& log) {
-    unsigned n = std::max(1u, std::thread::hardware_concurrency());
-    log("jumping from idle to full load on " + std::to_string(n) + " threads");
-    std::vector<std::thread> t;
-    for (unsigned i = 0; i < n; i++) t.emplace_back([] { volatile float x = Burn(2500); (void)x; });
-    for (auto& x : t) x.join();
-}
-
 std::wstring FindChrome() {
     for (HKEY root : {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER}) {
         wchar_t b[MAX_PATH]; DWORD n = sizeof b;
@@ -86,62 +32,6 @@ std::wstring FindChrome() {
     }
     return L"";
 }
-
-static ULONGLONG ReadUncached(const std::wstring& path) {
-    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return 0;
-    const DWORD chunk = 4 << 20; ULONGLONG total = 0; DWORD got;
-    void* buf = VirtualAlloc(nullptr, chunk, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    while (buf && ReadFile(f, buf, chunk, &got, nullptr) && got) total += got;
-    if (buf) VirtualFree(buf, 0, MEM_RELEASE);
-    CloseHandle(f); return total;
-}
-
-static void Disk(const Log& log) {
-    // Chrome's own files if present, otherwise large Windows libraries.
-    std::vector<std::wstring> dirs; std::wstring exe = FindChrome();
-    if (!exe.empty()) {
-        std::wstring app = exe.substr(0, exe.rfind(L'\\') + 1); WIN32_FIND_DATAW d;
-        HANDLE h = FindFirstFileW((app + L"*").c_str(), &d);
-        if (h != INVALID_HANDLE_VALUE) {
-            do if ((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && iswdigit(d.cFileName[0])) dirs.push_back(app + d.cFileName + L"\\");
-            while (FindNextFileW(h, &d)); FindClose(h);
-        }
-    }
-    ULONGLONG total = 0;
-    for (auto& d : dirs) for (auto f : {L"chrome.dll", L"resources.pak", L"icudtl.dat", L"libGLESv2.dll", L"dxcompiler.dll"}) total += ReadUncached(d + f);
-    if (!total) {
-        wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH);
-        for (auto f : {L"\\shell32.dll", L"\\d3d10warp.dll", L"\\mshtml.dll", L"\\d3dcompiler_47.dll"}) total += ReadUncached(std::wstring(sys) + f);
-    }
-    log("read " + std::to_string(total >> 20) + " MB straight from the drive");
-}
-
-static void Network(const Log& log) {
-    // The connectivity check address Chrome itself uses. Sends nothing about this PC.
-    DWORD status = 0, n = sizeof status;
-    HINTERNET s = WinHttpOpen(L"Mozilla/5.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, nullptr, nullptr, 0);
-    if (s) WinHttpSetTimeouts(s, 4000, 4000, 4000, 4000);
-    HINTERNET c = s ? WinHttpConnect(s, L"www.google.com", INTERNET_DEFAULT_HTTPS_PORT, 0) : nullptr;
-    HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", L"/generate_204", nullptr, nullptr, nullptr, WINHTTP_FLAG_SECURE) : nullptr;
-    if (r && WinHttpSendRequest(r, nullptr, 0, nullptr, 0, 0, 0) && WinHttpReceiveResponse(r, nullptr))
-        WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &n, nullptr);
-    log("HTTPS status " + std::to_string(status));
-    for (HINTERNET h : {r, c, s}) if (h) WinHttpCloseHandle(h);
-}
-
-static void Devices(const Log& log) {
-    ComPtr<IMMDeviceEnumerator> e; ComPtr<IMMDeviceCollection> list; UINT audio = 0;
-    if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&e))) &&
-        SUCCEEDED(e->EnumAudioEndpoints(eAll, DEVICE_STATE_ACTIVE, &list))) list->GetCount(&audio);
-    log("audio endpoints: " + std::to_string(audio));
-    HDEVINFO d = SetupDiGetClassDevsW(nullptr, nullptr, nullptr, DIGCF_ALLCLASSES | DIGCF_PRESENT);
-    DWORD i = 0; SP_DEVINFO_DATA info{}; info.cbSize = sizeof info;
-    if (d != INVALID_HANDLE_VALUE) { while (SetupDiEnumDeviceInfo(d, i, &info)) i++; SetupDiDestroyDeviceInfoList(d); }
-    log("devices present: " + std::to_string(i) + ", monitors: " + std::to_string(GetSystemMetrics(SM_CMONITORS)));
-}
-
-// ---- graphics ----
 
 struct Gpu { ComPtr<ID3D11Device> dev; ComPtr<ID3D11DeviceContext> ctx; };
 static Gpu g_gpu;  // the adapter Chrome would pick; kept open like Chrome keeps it
@@ -352,10 +242,9 @@ static void Overlay(const Log& log) {
     }
 }
 
-bool RunsInBackground(const std::string& n) { return n == "processes" || n == "cpu" || n == "disk" || n == "network"; }
 void RunPart(const std::string& n, const Log& log) {
     static const std::map<std::string, void (*)(const Log&)> all = {
-        {"processes", Processes}, {"cpu", Cpu}, {"disk", Disk}, {"network", Network}, {"devices", Devices}, {"gpu_enum", GpuEnum}, {"d3d11", D3D11Part},
-        {"d3d12", D3D12Part}, {"directml", DirectMl}, {"shaders", ShaderPart}, {"window", Window}, {"render", Render}, {"video", Video}, {"overlay", Overlay}};
+        {"gpu_enum", GpuEnum}, {"d3d11", D3D11Part}, {"d3d12", D3D12Part}, {"directml", DirectMl}, {"shaders", ShaderPart},
+        {"window", Window}, {"render", Render}, {"video", Video}, {"overlay", Overlay}};
     auto it = all.find(n); if (it != all.end()) it->second(log); else log("unknown part");
 }

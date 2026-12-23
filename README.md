@@ -1,38 +1,27 @@
 # PC Crasher
 
-Finds out which piece of Google Chrome's startup takes a PC down. It imitates that startup, then takes pieces away one start-up at a time until only the cause is left.
+Finds out which piece of Google Chrome's graphics startup crashes a PC. Opening it tries to crash the PC. If the PC survives, it shows which pieces are still suspects.
+
+**Opening this program starts a crash test straight away. Save and close your work first.**
 
 ## How to use it
 
-Nothing runs until you pick a test, read what it will do, and type `GO`.
+1. Put `dist/PCCrasher.exe` in its own folder, such as `Documents\PCCrasher`.
+2. Shut the PC down, then start it the way you normally do when it crashes.
+3. Open `PCCrasher.exe` before anything else, within 2 minutes of signing in.
+4. If the PC crashes, start it and open the program again. It records the crash and starts the next test.
+5. If it doesn't crash, read where things stand, then shut down and repeat.
 
-1. Put `dist/PCCrasher.exe` in its own folder, such as `Documents\PCCrasher`, and open it.
-2. Type the numbers of the parts you want, such as `7 12`. It explains each one in plain words.
-3. Type `SAVE` to keep that choice ready.
-4. Save your work, shut the PC down, and start it the way you normally do when it crashes.
-5. Open the program first and type `GO`.
-6. Open it again afterwards to see the result. If the PC crashed, it shows the last step it reached.
+It stops when it is at least 95% sure. A copy of the latest standing is in `results\report.txt`. To start over, delete the `results` folder.
 
-The crash only happens right after start-up. A pass only counts if it was the first test and began within 2 minutes of signing in. A crash always counts.
+A crash always counts. A pass only counts if it was the first test since signing in and began within 2 minutes, because the crash only happens right after start-up.
 
 Windows may warn that the program is unrecognized, because it isn't signed.
 
-The other choices in the menu:
-
-- `ALL` runs every part together.
-- `C` opens the real Chrome with one thing taken away, using Chrome's own launch switches. It shows the exact command first, so you can run it yourself instead.
-- `S` suggests the next test from your results. You still have to type `GO`.
-- `R` shows the results so far.
-
 ## What it tests
 
-| Part | What Chrome does that it imitates |
+| Part | What it does |
 | --- | --- |
-| `processes` | Starts a dozen processes at once |
-| `cpu` | Jumps every processor thread from idle to full load |
-| `disk` | Reads Chrome's large files from the drive |
-| `network` | Opens a secure connection to Google's connectivity check |
-| `devices` | Lists audio devices, monitors and connected hardware |
 | `gpu_enum` | Lists graphics cards, drivers and screens |
 | `d3d11` | Opens Direct3D 11 on each graphics card |
 | `d3d12` | Opens Direct3D 12 on each graphics card |
@@ -43,23 +32,28 @@ The other choices in the menu:
 | `video` | Opens the video decoders and scales video frames |
 | `overlay` | Asks each screen about hardware overlays and HDR |
 
-If you follow the suggestions, it starts with all of them. If that crashes the PC, it halves the list until removing any one remaining part stops the crash, then repeats that last test to confirm it. One guilty part usually takes about 9 start-ups.
+Some parts need others. Showing a window needs Direct3D 11, for example, so those always run together and the tests are chosen to tell them apart.
 
-If all of them survive twice, it suggests real Chrome with an empty profile, then with your own. Once one of those crashes, it suggests switching off one Chrome feature at a time. That route takes up to 13 start-ups in total.
+## How it narrows things down
 
-## Checking it yourself
+Chrome starts fine about 1 time in 10 on this PC, so a single pass proves little. The program keeps a probability for every part, for every pair of parts, and for "the imitation misses it". Each result shifts those by how likely it was, assuming the real trigger crashes the PC 9 times in 10. The next test is the one expected to teach the most.
 
-- The source is in `src`: `main.cpp` is the menu and log, `parts.cpp` is what each part does, and `planner.h` is the suggestions.
-- On every change, GitHub rebuilds the program from that source and checks that the result is identical to `dist/PCCrasher.exe`. See the `same-as-source` job under Actions.
-- It needs no administrator rights, installs nothing, and does not start with Windows. To remove it, delete its folder.
+A part is shown as ruled out below 1%. That can still change if later results disagree.
+
+After a crash, only parts that had already begun are suspects, because every step is forced onto the drive before the next one starts.
+
+In simulated PCs with one guilty part, it named the right one 98% of the time and took 6 to 7 start-ups on average. Bad luck can take it to about 20.
+
+If all parts together keep surviving, the imitation is missing something. The program then opens real Chrome with an empty profile. If that never crashes, it uses your own profile. It takes away one graphics feature at a time with Chrome's own launch switches, and no Chrome file is changed. That route takes about 10 start-ups.
 
 ## Good to know
 
-- Every step is forced onto the drive before the next one starts, so the last line survives a sudden power-off.
-- A sudden crash can damage files that are open at the time. Close everything else first.
+- It names the action that triggers the crash. It does not prove which piece of hardware is faulty.
 - The imitation is not Chrome's own code. It opens video decoders but does not decode a real video.
+- It needs no administrator rights, installs nothing, and does not start with Windows. To remove it, delete its folder.
 - Results are never uploaded. `results` is ignored by Git because it describes your hardware.
+- On every change, GitHub rebuilds the program from `src` and checks that it is identical to `dist/PCCrasher.exe`. See the `same-as-source` job under Actions.
 
 ## Building
 
-`sh build.sh` with MinGW-w64. `tests/planner_test.cpp` checks the narrowing logic, and `tests/run_test.sh` drives the menu and fakes a power cut.
+`sh build.sh` with MinGW-w64. `tests/planner_test.cpp` checks the narrowing on simulated PCs, and `tests/run_test.sh` runs the program and fakes a power cut.
